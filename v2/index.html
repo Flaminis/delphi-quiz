@@ -1,0 +1,136 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Delphi квиз v2 — карты Владоса</title><link rel="stylesheet" href="style.css"></head><body><main>
+<div class="top"><span id="who"></span><span><a href="leaderboard.html" target="_blank">🏆 Лидерборд v2</a> · <a href="../">v1</a></span></div>
+
+<section id="s-start" class="panel">
+  <h1>Delphi квиз v2 — карты Владоса <span class="vtag">v2</span></h1>
+  <p>Здесь только те <b>100 карт</b> (из 214), на которых Владос поставил в первой версии квиза. Видны драфты обеих команд и цена Polymarket на момент конца драфта. Результат карты ты не знаешь.</p>
+  <p><b>На каждой карте выбираешь сторону и размер ставки: $1 000, $3 000, $5 000 или $10 000</b> — или пропускаешь. Ставка по цене рынка: победа даёт <code>ставка·(1/цена − 1)</code>, поражение −ставку. ROI = прибыль / всего поставлено.</p>
+  <p>Для сравнения на лидерборде есть <b>Delphi (model)</b>, <b>Delphi raw</b> и <b>Владос (v1)</b> — все на этих же 100 картах и со ставкой $1 000 на каждую ставку.</p>
+  <p class="muted small">Управление на компьютере: ← выбрать A, → выбрать B, затем 1 / 2 / 3 / 4 = $1 000 / $3 000 / $5 000 / $10 000; ↓ или пробел = пропуск. На телефоне: свайп влево = A, вправо = B (или кнопки «A» / «B»), потом нажми размер ставки; свайп вверх = пропуск. Можно остановиться и вернуться позже: введи то же имя.</p>
+  <input id="name" type="text" maxlength="30" placeholder="Твоё имя" autocomplete="off">
+  <div style="margin-top:12px"><button class="primary" id="go">Начать / продолжить</button></div>
+  <div id="err" class="err"></div>
+  <p class="small" id="count"></p>
+</section>
+
+<section id="s-game" hidden>
+  <div class="bar"><i id="prog"></i></div>
+  <div class="meta" id="meta"></div>
+  <div id="card">
+    <div class="teams">
+      <div class="team A" id="tA"><h3 id="nA"></h3><div class="side">A · Radiant (Силы Света) <span class="kbd">←</span></div><div class="heroes" id="hA"></div><div class="price" id="pA"></div>
+        <div class="sizes" id="sA"></div></div>
+      <div class="team B" id="tB"><h3 id="nB"></h3><div class="side">B · Dire (Силы Тьмы) <span class="kbd">→</span></div><div class="heroes" id="hB"></div><div class="price" id="pB"></div>
+        <div class="sizes" id="sB"></div></div>
+    </div>
+  </div>
+  <div class="actions" style="grid-template-columns:1fr 1fr"><button class="btnA" id="bA">← Выбрать A</button><button class="btnB" id="bB">Выбрать B →</button></div>
+  <div class="skiprow"><button id="bS">Пропуск ↓</button></div>
+  <div class="hint" id="hint"></div>
+  <div style="text-align:center;margin-top:14px"><button id="finish">Показать результат</button></div>
+</section>
+
+<section id="s-res" hidden></section>
+</main>
+<script src="common.js"></script><script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const STAKES=[1000,3000,5000,10000];
+let player=null, order=[], picks={}, queue=[], cur=null, busy=false, sel=null;
+$('count').textContent=`В игре ${MAPS.length} карт.`;
+function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function shuffled(name){const r=rng(hash('v2|'+name.trim().toLowerCase()));const a=MAPS.map((_,i)=>i);for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const KEY='dq2_name';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const k=x=>'$'+(x/1000)+'k';
+$('name').value=localStorage.getItem(KEY)||'';
+$('go').onclick=start; $('name').onkeydown=e=>{if(e.key==='Enter')start()};
+const reserved=n=>/^delphi/i.test(n)||/^владос\s*\(v1\)/i.test(n);
+async function start(){
+  const name=$('name').value.trim().replace(/\s+/g,' ');$('err').textContent='';
+  if(!name){$('err').textContent='Введи имя';return}
+  if(reserved(name)){$('err').textContent='Это имя занято. Выбери другое.';return}
+  $('go').disabled=true;
+  try{
+    const j=await api({op:'join2',name});
+    player=j.player;localStorage.setItem(KEY,name);
+    picks={};j.picks.forEach(r=>picks[r.match_id]={pick:r.pick,stake:Number(r.stake)||0});
+    order=shuffled(name);
+    $('who').textContent='Игрок: '+player.name+' · v2';
+    $('s-start').hidden=true;next();
+  }catch(e){$('err').textContent=e.message==='name_taken'?'Это имя занято. Выбери другое.':'Ошибка: '+e.message.slice(0,200)}finally{$('go').disabled=false}
+}
+function setSel(s){sel=s;$('tA').classList.toggle('sel',s==='A');$('tB').classList.toggle('sel',s==='B');
+  $('bA').textContent=s==='A'?'✓ A выбрана — жми размер':'← Выбрать A';$('bB').textContent=s==='B'?'✓ B выбрана — жми размер':'Выбрать B →';}
+function next(){
+  const done=Object.keys(picks).length;
+  $('prog').style.width=(100*done/MAPS.length)+'%';
+  cur=null;for(const i of order){if(!(MAPS[i].id in picks)){cur=MAPS[i];break}}
+  if(!cur){showResults(true);return}
+  $('s-res').hidden=true;$('s-game').hidden=false;
+  const m=cur, d=new Date(m.d*1000).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+  $('meta').textContent=`Карта ${done+1} из ${MAPS.length} · ${m.lg} · ${d} · ${m.g}-я карта серии (BO${m.bo})`+(m.sc?` · счёт до неё ${m.sc[0]}:${m.sc[1]}`:'');
+  $('nA').textContent=m.A;$('nB').textContent=m.B;
+  const hl=(names,icons)=>names.map((n,k)=>`<div class="hero"><img loading="eager" alt="" src="https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/${icons[k]}.png"><span>${n}</span></div>`).join('');
+  $('hA').innerHTML=hl(m.ha,m.ia);$('hB').innerHTML=hl(m.hb,m.ib);
+  const pr=(p)=>`<b>${Math.round(p*100)}¢</b><span>на $1000: победа +$${Math.round(1000*(1/p-1))}, поражение −$1000</span>`;
+  $('pA').innerHTML=pr(m.pa);$('pB').innerHTML=pr(1-m.pa);
+  const sz=(side,p)=>STAKES.map((s,i)=>`<button data-side="${side}" data-stake="${s}">${k(s)}<small>+$${Math.round(s*(1/p-1))}<span class="kbd">${i+1}</span></small></button>`).join('');
+  $('sA').innerHTML=sz('A',m.pa);$('sB').innerHTML=sz('B',1-m.pa);
+  $('hint').textContent='Цена Polymarket на момент конца драфта · под размером ставки — сколько выиграешь при победе · результат скрыт до конца';
+  const c=$('card');c.style.transition='none';c.style.transform='';c.style.opacity=1;busy=false;setSel(null);
+}
+function pick(p,stake){
+  if(!cur||busy)return;busy=true;const m=cur;stake=p==='S'?0:stake;
+  picks[m.id]={pick:p,stake};
+  const c=$('card');c.style.transition='transform .18s,opacity .18s';
+  c.style.transform=p==='A'?'translateX(-120%) rotate(-8deg)':p==='B'?'translateX(120%) rotate(8deg)':'translateY(-60%)';c.style.opacity=0;
+  queue.push({player_id:player.id,match_id:m.id,pick:p,stake});flush();
+  setTimeout(next,170);
+}
+let flushP=null;
+function flush(){return flushP||(flushP=doFlush().finally(()=>{flushP=null}))}
+async function doFlush(){
+  while(queue.length){const row=queue[0];
+    try{await api({op:'pick2',...row});queue.shift()}
+    catch(e){if(e.status===400){queue.shift();continue}$('hint').textContent='⚠ Не удалось сохранить, повторяю…';await new Promise(r=>setTimeout(r,2000))}}
+}
+document.addEventListener('click',e=>{const b=e.target.closest('.sizes button');if(b)pick(b.dataset.side,Number(b.dataset.stake))});
+$('bA').onclick=()=>setSel('A');$('bB').onclick=()=>setSel('B');$('bS').onclick=()=>pick('S',0);
+document.addEventListener('keydown',e=>{if($('s-game').hidden||e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.key==='ArrowLeft')setSel('A');
+  else if(e.key==='ArrowRight')setSel('B');
+  else if(e.key==='ArrowDown'||e.key===' '){e.preventDefault();pick('S',0)}
+  else if(/^[1-4]$/.test(e.key)){if(sel)pick(sel,STAKES[+e.key-1]);else $('hint').textContent='Сначала выбери сторону: ← A или → B, потом 1–4 — размер ставки'}
+});
+// swipe: left = select A, right = select B, up = skip
+(()=>{const c=$('card');let sx=0,sy=0,dx=0,dy=0,on=false;
+ c.addEventListener('touchstart',e=>{const t=e.touches[0];sx=t.clientX;sy=t.clientY;dx=dy=0;on=true;c.style.transition='none'},{passive:true});
+ c.addEventListener('touchmove',e=>{if(!on)return;const t=e.touches[0];dx=t.clientX-sx;dy=t.clientY-sy;if(Math.abs(dx)>Math.abs(dy)||dy<0)c.style.transform=`translate(${dx}px,${Math.min(0,dy)}px) rotate(${dx/30}deg)`},{passive:true});
+ c.addEventListener('touchend',()=>{if(!on)return;on=false;c.style.transition='transform .18s';c.style.transform='';
+   if(dx<-90&&Math.abs(dx)>Math.abs(dy))setSel('A');else if(dx>90&&Math.abs(dx)>Math.abs(dy))setSel('B');else if(dy<-110&&Math.abs(dy)>Math.abs(dx))pick('S',0);})})();
+$('finish').onclick=()=>showResults(false);
+
+function pnlLocal(p,stake,m){if(p==='S')return 0;const pr=p==='A'?m.pa:1-m.pa;return p===m.w?stake*(1/pr-1):-stake}
+function agg(rows){const b=rows.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rows.reduce((s,r)=>s+Number(r.pnl),0);const st=b.reduce((s,r)=>s+Number(r.stake),0);
+  return{n:rows.length,bets:b.length,wins:w,skips:rows.length-b.length,wr:b.length?w/b.length:null,staked:st,pnl,roi:st?pnl/st:null,avg:b.length?st/b.length:null}}
+const usd=x=>'$'+Math.round(x).toLocaleString('ru-RU');
+async function showResults(all){
+  await flush();
+  const byId=Object.fromEntries(MAPS.map(m=>[m.id,m]));
+  const bots=await results(true);
+  const me=Object.entries(picks).map(([id,x])=>({match_id:String(id),pick:x.pick,stake:x.stake,pnl:pnlLocal(x.pick,x.stake,byId[id]),won:x.pick!=='S'&&x.pick===byId[id].w}));
+  const my=agg(me), ids=new Set(me.map(r=>r.match_id));
+  const names=[...new Set(bots.map(b=>b.name))];
+  let h=`<div class="panel"><h1>${all?'Все карты пройдены 🎉':'Результат'} <span class="vtag">v2</span></h1><p class="muted small">Пройдено карт: ${me.length} из ${MAPS.length}. Остальные сравниваются на тех же пройденных картах, ставка у них $1 000.</p>`;
+  h+=`<div class="scroll"><table><tr><th>Игрок</th><th>Ставок</th><th>Побед</th><th>Винрейт</th><th>Всего поставлено</th><th>P&amp;L</th><th>ROI</th><th>Ср. ставка</th></tr>`;
+  const row=(n,a,c)=>`<tr class="${c}"><td>${n}</td><td>${a.bets}</td><td>${a.wins}</td><td>${pct(a.wr)}</td><td>${usd(a.staked)}</td><td class="${cls(a.pnl)}">${money(a.pnl)}</td><td class="${cls(a.roi)}">${a.roi==null?'—':pct(a.roi)}</td><td>${a.avg==null?'—':usd(a.avg)}</td></tr>`;
+  h+=row(esc(player.name)+' (ты)',my,'me');
+  const bb={};names.forEach(n=>{const rs=bots.filter(b=>b.name===n&&ids.has(b.match_id));bb[n]=rs;h+=row(esc(n)+' <span class="badge">flat $1 000</span>',agg(rs),'bot')});
+  h+=`</table></div><div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">`+(all?'':`<button class="primary" id="cont">Продолжить игру</button>`)+`<a class="btn" href="leaderboard.html" target="_blank">🏆 Лидерборд v2</a></div></div>`;
+  $('s-game').hidden=true;$('s-res').innerHTML=h;$('s-res').hidden=false;
+  if(!all)$('cont').onclick=()=>{$('s-res').hidden=true;next()};
+}
+</script></body></html>

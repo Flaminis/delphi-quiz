@@ -1,0 +1,55 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Лидерборд v2 — Delphi квиз, карты Владоса</title><link rel="stylesheet" href="style.css"></head><body><main style="max-width:1100px">
+<div class="top"><span>Лидерборд v2 (обновляется сам)</span><span><a href="index.html">← К игре v2</a> · <a href="../leaderboard.html">лидерборд v1</a></span></div>
+<h1>🏆 Delphi квиз v2 — карты Владоса <span class="vtag">v2</span></h1>
+<p class="muted small">Только те 100 карт (из 214), на которых Владос поставил в v1. Игроки сами выбирают размер ставки на каждой карте: $1 000 / $3 000 / $5 000 / $10 000, или пропуск. Строки <b>Delphi (model)</b>, <b>Delphi raw</b> и <b>Владос (v1)</b> — flat $1 000 на ставку. ROI = P&amp;L / всего поставлено. Карт в игре: <span id="tot"></span>.</p>
+<div class="tabs" id="tabs"></div>
+<div class="panel scroll"><table id="t"></table></div>
+<h2>Голова к голове (карты, где оба поставили)</h2>
+<div class="panel scroll"><table id="h2h"></table></div>
+<p class="muted small" id="foot"></p>
+</main>
+<script src="common.js"></script><script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);$('tot').textContent=MAPS.length;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const usd=x=>'$'+Math.round(x).toLocaleString('ru-RU');
+let sortKey='roi',data=[];
+const keys=[['roi','ROI'],['pnl','P&L'],['wr','Винрейт'],['n','Пройдено карт']];
+$('tabs').innerHTML='<span class="muted small" style="align-self:center">Сортировка:</span>'+keys.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join('');
+$('tabs').onclick=e=>{if(e.target.dataset.k){sortKey=e.target.dataset.k;render()}};
+const agg=rs=>{const b=rs.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rs.reduce((s,r)=>s+Number(r.pnl),0);const st=b.reduce((s,r)=>s+Number(r.stake),0);
+  return{n:rs.length,bets:b.length,wins:w,skips:rs.length-b.length,wr:b.length?w/b.length:null,staked:st,pnl,roi:st?pnl/st:null,avg:b.length?st/b.length:null}};
+async function load(){
+  const rows=await results(false);
+  const by={};rows.forEach(r=>{(by[r.player_id]??=[]).push(r)});
+  const bots=Object.values(by).filter(rs=>rs[0].is_bot);
+  data=Object.values(by).map(rs=>{const a=agg(rs);const ids=new Set(rs.map(r=>r.match_id));
+    const vs=bots.map(b=>({name:b[0].name,a:agg(b.filter(r=>ids.has(r.match_id)))}));
+    return{name:rs[0].name,bot:rs[0].is_bot,rs,...a,vs}});
+  data.forEach(d=>{d.model=d.vs.find(v=>/model/i.test(v.name))});
+  render();
+}
+function render(){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.k===sortKey));
+  const v=x=>x==null?-1e18:x;
+  const rows=[...data].sort((a,b)=>v(b[sortKey])-v(a[sortKey]));
+  const bots=data.filter(d=>d.bot);
+  let h='<tr><th>#</th><th>Игрок</th><th>Пройдено</th><th>Ставок</th><th>Побед</th><th>Винрейт</th><th>Всего поставлено</th><th>P&L</th><th>ROI</th><th>Ср. ставка</th><th>Delphi (model), $1 000, на тех же картах: P&L / ROI</th></tr>';
+  rows.forEach((d,i)=>{const m=d.model&&!d.bot?d.model.a:null;
+    h+=`<tr class="${d.bot?'bot':''}"><td>${i+1}</td><td>${esc(d.name)}${d.bot?' 🤖 <span class="badge">flat $1 000</span>':''}</td><td>${d.n}/${MAPS.length}</td><td>${d.bets}</td><td>${d.wins}</td><td>${pct(d.wr)}</td><td>${usd(d.staked)}</td><td class="${cls(d.pnl)}">${money(d.pnl)}</td><td class="${cls(d.roi)}">${d.roi==null?'—':pct(d.roi)}</td><td>${d.avg==null?'—':usd(d.avg)}</td><td>${m?`${money(m.pnl)} / ${pct(m.roi)}`:''}</td></tr>`});
+  $('t').innerHTML=h;
+  let g='<tr><th>Игрок</th><th>Против</th><th>Общих ставок</th><th>Совпала сторона</th><th>Игрок: P&L</th><th>Они: P&L</th><th>Игрок: винрейт</th><th>Они: винрейт</th></tr>';
+  const wrf=a=>a.length?a.filter(x=>x.won).length/a.length:null;
+  rows.filter(d=>!d.bot).forEach(d=>bots.forEach(b=>{
+    const mine=Object.fromEntries(d.rs.map(r=>[r.match_id,r]));
+    const common=b.rs.filter(r=>r.pick!=='S'&&mine[r.match_id]&&mine[r.match_id].pick!=='S');
+    if(!common.length)return;const mm=common.map(r=>mine[r.match_id]);
+    const same=common.filter(r=>mine[r.match_id].pick===r.pick).length;
+    const p1=mm.reduce((s,r)=>s+Number(r.pnl),0),p2=common.reduce((s,r)=>s+Number(r.pnl),0);
+    g+=`<tr><td>${esc(d.name)}</td><td>${esc(b.name)}</td><td>${common.length}</td><td>${same}</td><td class="${cls(p1)}">${money(p1)}</td><td class="${cls(p2)}">${money(p2)}</td><td>${pct(wrf(mm))}</td><td>${pct(wrf(common))}</td></tr>`}));
+  $('h2h').innerHTML=g;
+  $('foot').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
+}
+load().catch(e=>$('foot').textContent='Ошибка: '+e.message);setInterval(()=>load().catch(()=>{}),20000);
+</script></body></html>
