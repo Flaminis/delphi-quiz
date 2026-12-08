@@ -51,7 +51,7 @@ async function start(){
     player=j.player;localStorage.setItem(KEY,name);
     picks={};j.picks.forEach(r=>picks[r.match_id]=r.pick);
     order=shuffled(name);
-    $('who').textContent='Игрок: '+pl.name;
+    $('who').textContent='Игрок: '+player.name;
     $('s-start').hidden=true;next();
   }catch(e){$('err').textContent=e.message==='name_taken'?'Это имя занято. Выбери другое.':'Ошибка: '+e.message.slice(0,200)}finally{$('go').disabled=false}
 }
