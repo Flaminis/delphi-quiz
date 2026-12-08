@@ -1,0 +1,52 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Лидерборд — Эксперт против Delphi</title><link rel="stylesheet" href="style.css"></head><body><main style="max-width:1000px">
+<div class="top"><span>Лидерборд (обновляется сам)</span><a href="index.html">← К игре</a></div>
+<h1>🏆 Эксперты против Delphi</h1>
+<p class="muted small">Ставка всегда $1000 по цене Polymarket на момент конца драфта. Карт в игре: <span id="tot"></span>. Неполные прогоны тоже в таблице: ROI и винрейт считаются по пройденным картам, а столбец «Delphi на тех же картах» показывает, как модель сыграла ровно эти карты.</p>
+<div class="tabs" id="tabs"></div>
+<div class="panel scroll"><table id="t"></table></div>
+<h2>Голова к голове с Delphi (карты, где оба поставили)</h2>
+<div class="panel scroll"><table id="h2h"></table></div>
+<p class="muted small" id="foot"></p>
+</main>
+<script src="common.js"></script><script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);$('tot').textContent=MAPS.length;
+let sortKey='roi',data=[];
+const keys=[['roi','ROI'],['pnl','P&L'],['wr','Винрейт'],['n','Пройдено карт']];
+$('tabs').innerHTML='<span class="muted small" style="align-self:center">Сортировка:</span>'+keys.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join('');
+$('tabs').onclick=e=>{if(e.target.dataset.k){sortKey=e.target.dataset.k;render()}};
+async function load(){
+  const rows=await sbAll('dq_pick_results?select=player_id,name,is_bot,match_id,pick,pnl,bet,won');
+  const by={};rows.forEach(r=>{(by[r.player_id]??=[]).push(r)});
+  const agg=rs=>{const b=rs.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rs.reduce((s,r)=>s+Number(r.pnl),0);return{n:rs.length,bets:b.length,skips:rs.length-b.length,wr:b.length?w/b.length:null,pnl,roi:b.length?pnl/(1000*b.length):null}};
+  const bots=Object.values(by).filter(rs=>rs[0].is_bot);
+  data=Object.values(by).map(rs=>{const a=agg(rs);const ids=new Set(rs.map(r=>r.match_id));
+    const vs=bots.map(b=>({name:b[0].name,a:agg(b.filter(r=>ids.has(r.match_id)))}));
+    return{name:rs[0].name,bot:rs[0].is_bot,rs,...a,vs}});
+  data.forEach(d=>{d.model=d.vs.find(v=>/model/i.test(v.name))});
+  render();
+}
+function render(){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.k===sortKey));
+  const v=x=>x==null?-1e18:x;
+  const rows=[...data].sort((a,b)=>v(b[sortKey])-v(a[sortKey]));
+  const bots=data.filter(d=>d.bot);
+  let h='<tr><th>#</th><th>Игрок</th><th>Пройдено</th><th>Ставок</th><th>Пропусков</th><th>Винрейт</th><th>P&L</th><th>ROI</th><th>Delphi (model) на тех же картах: P&L / ROI</th></tr>';
+  rows.forEach((d,i)=>{const m=d.model&&!d.bot?d.model.a:null;
+    h+=`<tr class="${d.bot?'bot':''}"><td>${i+1}</td><td>${d.name}${d.bot?' 🤖':''}</td><td>${d.n}/${MAPS.length}</td><td>${d.bets}</td><td>${d.skips}</td><td>${pct(d.wr)}</td><td class="${cls(d.pnl)}">${money(d.pnl)}</td><td class="${cls(d.roi)}">${d.roi==null?'—':pct(d.roi)}</td><td>${m?`${money(m.pnl)} / ${pct(m.roi)}`:''}</td></tr>`});
+  $('t').innerHTML=h;
+  let g='<tr><th>Игрок</th><th>Против</th><th>Общих ставок</th><th>Совпали</th><th>Игрок: P&L</th><th>Delphi: P&L</th><th>Игрок: винрейт</th><th>Delphi: винрейт</th></tr>';
+  const wrf=a=>a.length?a.filter(x=>x.won).length/a.length:null;
+  rows.filter(d=>!d.bot).forEach(d=>bots.forEach(b=>{
+    const mine=Object.fromEntries(d.rs.map(r=>[r.match_id,r]));
+    const common=b.rs.filter(r=>r.pick!=='S'&&mine[r.match_id]&&mine[r.match_id].pick!=='S');
+    if(!common.length)return;const mm=common.map(r=>mine[r.match_id]);
+    const same=common.filter(r=>mine[r.match_id].pick===r.pick).length;
+    const p1=mm.reduce((s,r)=>s+Number(r.pnl),0),p2=common.reduce((s,r)=>s+Number(r.pnl),0);
+    g+=`<tr><td>${d.name}</td><td>${b.name}</td><td>${common.length}</td><td>${same}</td><td class="${cls(p1)}">${money(p1)}</td><td class="${cls(p2)}">${money(p2)}</td><td>${pct(wrf(mm))}</td><td>${pct(wrf(common))}</td></tr>`}));
+  $('h2h').innerHTML=g;
+  $('foot').textContent='Обновлено '+new Date().toLocaleTimeString('ru-RU');
+}
+load().catch(e=>$('foot').textContent='Ошибка: '+e.message);setInterval(()=>load().catch(()=>{}),20000);
+</script></body></html>

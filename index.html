@@ -1,0 +1,130 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Эксперт против Delphi — драфты Dota 2 (патч 7.42)</title><link rel="stylesheet" href="style.css"></head><body><main>
+<div class="top"><span id="who"></span><a href="leaderboard.html" target="_blank">🏆 Лидерборд</a></div>
+
+<section id="s-start" class="panel">
+  <h1>Ты против модели Delphi</h1>
+  <p>Перед тобой прошлые про-карты патча 7.42 (BLAST SLAM IX и DreamLeague S30). Видны драфты обеих команд и цена Polymarket на момент конца драфта. Результат карты ты не знаешь.</p>
+  <p><b>Ставка всегда $1000</b> по цене рынка: победа даёт <code>1000·(1/цена − 1)</code>, поражение −$1000. Можно выбрать <b>A</b>, <b>B</b> или <b>пропустить</b>. Модель играет те же карты. Результаты и сравнение — в конце (кнопка «Показать результат» доступна в любой момент) и на лидерборде.</p>
+  <p class="muted small">Управление: ← = A, → = B, ↓ или пробел = пропуск; на телефоне свайп влево / вправо / вверх. Можно остановиться и вернуться позже: введи то же имя, и игра продолжится с того же места.</p>
+  <input id="name" type="text" maxlength="30" placeholder="Твоё имя" autocomplete="off">
+  <div style="margin-top:12px"><button class="primary" id="go">Начать / продолжить</button></div>
+  <div id="err" class="err"></div>
+  <p class="small" id="count"></p>
+</section>
+
+<section id="s-game" hidden>
+  <div class="bar"><i id="prog"></i></div>
+  <div class="meta" id="meta"></div>
+  <div id="card">
+    <div class="teams">
+      <div class="team A"><h3 id="nA"></h3><div class="side">A · Radiant (Силы Света)</div><div class="heroes" id="hA"></div><div class="price" id="pA"></div></div>
+      <div class="team B"><h3 id="nB"></h3><div class="side">B · Dire (Силы Тьмы)</div><div class="heroes" id="hB"></div><div class="price" id="pB"></div></div>
+    </div>
+  </div>
+  <div class="actions"><button class="btnA" id="bA">← A</button><button id="bS">Пропуск ↓</button><button class="btnB" id="bB">B →</button></div>
+  <div class="hint" id="hint"></div>
+  <div style="text-align:center;margin-top:14px"><button id="finish">Показать результат</button></div>
+</section>
+
+<section id="s-res" hidden></section>
+</main>
+<script src="common.js"></script><script src="data.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let player=null, order=[], picks={}, queue=[], sending=false, cur=null, busy=false;
+$('count').textContent=`В игре ${MAPS.length} карт.`;
+// seeded order per name
+function hash(s){let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0}
+function rng(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function shuffled(name){const r=rng(hash(name.trim().toLowerCase()));const a=MAPS.map((_,i)=>i);for(let i=a.length-1;i>0;i--){const j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+const KEY='dq_name';
+$('name').value=localStorage.getItem(KEY)||'';
+$('go').onclick=start; $('name').onkeydown=e=>{if(e.key==='Enter')start()};
+async function start(){
+  const name=$('name').value.trim().replace(/\s+/g,' ');$('err').textContent='';
+  if(!name){$('err').textContent='Введи имя';return}
+  if(/^delphi/i.test(name)){$('err').textContent='Это имя занято моделью. Выбери другое.';return}
+  $('go').disabled=true;
+  try{
+    const norm=name.toLowerCase();
+    let pl=(await sb('dq_players?select=id,name,is_bot')).find(p=>p.name.trim().toLowerCase()===norm);
+    if(pl&&pl.is_bot){$('err').textContent='Это имя занято. Выбери другое.';return}
+    if(!pl){try{pl=(await sb('dq_players?select=id,name',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({name})}))[0]}
+      catch(e){if(e.status===409){pl=(await sb('dq_players?select=id,name')).find(p=>p.name.trim().toLowerCase()===norm)}else throw e}}
+    player=pl;localStorage.setItem(KEY,name);
+    const rows=await sbAll('dq_picks?select=match_id,pick&player_id=eq.'+pl.id);
+    picks={};rows.forEach(r=>picks[r.match_id]=r.pick);
+    order=shuffled(name);
+    $('who').textContent='Игрок: '+pl.name;
+    $('s-start').hidden=true;next();
+  }catch(e){$('err').textContent='Ошибка: '+e.message.slice(0,200)}finally{$('go').disabled=false}
+}
+function next(){
+  const done=Object.keys(picks).length;
+  $('prog').style.width=(100*done/MAPS.length)+'%';
+  cur=null;for(const i of order){if(!(MAPS[i].id in picks)){cur=MAPS[i];break}}
+  if(!cur){showResults(true);return}
+  $('s-res').hidden=true;$('s-game').hidden=false;
+  const m=cur, d=new Date(m.d*1000).toLocaleDateString('ru-RU',{day:'numeric',month:'long'});
+  $('meta').textContent=`Карта ${done+1} из ${MAPS.length} · ${m.lg} · ${d} · ${m.g}-я карта серии (BO${m.bo})`+(m.sc?` · счёт до неё ${m.sc[0]}:${m.sc[1]}`:'');
+  $('nA').textContent=m.A;$('nB').textContent=m.B;
+  const hl=(names,icons)=>names.map((n,k)=>`<div class="hero"><img loading="eager" alt="" src="https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/${icons[k]}.png"><span>${n}</span></div>`).join('');
+  $('hA').innerHTML=hl(m.ha,m.ia);$('hB').innerHTML=hl(m.hb,m.ib);
+  const pr=(p)=>`<b>${Math.round(p*100)}¢</b><span>победа даёт +$${Math.round(1000*(1/p-1))}, поражение −$1000</span>`;
+  $('pA').innerHTML=pr(m.pa);$('pB').innerHTML=pr(1-m.pa);
+  $('hint').textContent=`Цена Polymarket на момент конца драфта · сыграно ${done}, ставок/пропусков — результат скрыт`;
+  const c=$('card');c.style.transition='none';c.style.transform='';c.style.opacity=1;busy=false;
+}
+function pick(p){
+  if(!cur||busy)return;busy=true;const m=cur;picks[m.id]=p;
+  const c=$('card');c.style.transition='transform .18s,opacity .18s';
+  c.style.transform=p==='A'?'translateX(-120%) rotate(-8deg)':p==='B'?'translateX(120%) rotate(8deg)':'translateY(-60%)';c.style.opacity=0;
+  queue.push({player_id:player.id,match_id:m.id,pick:p});flush();
+  setTimeout(next,170);
+}
+async function flush(){
+  if(sending)return;sending=true;
+  while(queue.length){const row=queue[0];
+    try{await sb('dq_picks',{method:'POST',body:JSON.stringify(row)});queue.shift()}
+    catch(e){if(e.status===409){queue.shift();continue}$('hint').textContent='⚠ Не удалось сохранить, повторяю…';await new Promise(r=>setTimeout(r,2000))}}
+  sending=false;
+}
+$('bA').onclick=()=>pick('A');$('bB').onclick=()=>pick('B');$('bS').onclick=()=>pick('S');
+document.addEventListener('keydown',e=>{if($('s-game').hidden||e.target.tagName==='INPUT')return;
+  if(e.key==='ArrowLeft')pick('A');else if(e.key==='ArrowRight')pick('B');else if(e.key==='ArrowDown'||e.key===' '){e.preventDefault();pick('S')}});
+// swipe
+(()=>{const c=$('card');let sx=0,sy=0,dx=0,dy=0,on=false;
+ c.addEventListener('touchstart',e=>{const t=e.touches[0];sx=t.clientX;sy=t.clientY;dx=dy=0;on=true;c.style.transition='none'},{passive:true});
+ c.addEventListener('touchmove',e=>{if(!on)return;const t=e.touches[0];dx=t.clientX-sx;dy=t.clientY-sy;if(Math.abs(dx)>Math.abs(dy)||dy<0)c.style.transform=`translate(${dx}px,${Math.min(0,dy)}px) rotate(${dx/30}deg)`},{passive:true});
+ c.addEventListener('touchend',()=>{if(!on)return;on=false;
+   if(dx<-90&&Math.abs(dx)>Math.abs(dy))pick('A');else if(dx>90&&Math.abs(dx)>Math.abs(dy))pick('B');else if(dy<-110&&Math.abs(dy)>Math.abs(dx))pick('S');
+   else{c.style.transition='transform .18s';c.style.transform=''}})})();
+$('finish').onclick=()=>showResults(false);
+
+async function showResults(all){
+  await flush();
+  const byId=Object.fromEntries(MAPS.map(m=>[m.id,m]));
+  const mine=Object.entries(picks).map(([id,p])=>({m:byId[id],p}));
+  const bots=await sbAll('dq_pick_results?select=name,match_id,pick,pnl,bet,won&is_bot=eq.true');
+  const stat=rows=>{const bets=rows.filter(r=>r.p!=='S'&&r.pick!=='S');return null};
+  const agg=(rows)=>{const b=rows.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rows.reduce((s,r)=>s+r.pnl,0);return{n:rows.length,bets:b.length,skips:rows.length-b.length,wr:b.length?w/b.length:null,pnl,roi:b.length?pnl/(1000*b.length):null}};
+  const me=mine.map(x=>({match_id:x.m.id,pick:x.p,pnl:pnlOf(x.p,x.m),won:x.p!=='S'&&x.p===x.m.w}));
+  const my=agg(me), ids=new Set(me.map(r=>r.match_id));
+  const names=[...new Set(bots.map(b=>b.name))];
+  let h=`<div class="panel"><h1>${all?'Все карты пройдены 🎉':'Результат'}</h1><p class="muted small">Пройдено карт: ${me.length} из ${MAPS.length}. Модели сравниваются на тех же картах.</p>`;
+  h+=`<div class="scroll"><table><tr><th>Игрок</th><th>Ставок</th><th>Пропусков</th><th>Винрейт</th><th>P&amp;L</th><th>ROI</th></tr>`;
+  const row=(n,a,c)=>`<tr class="${c}"><td>${n}</td><td>${a.bets}</td><td>${a.skips}</td><td>${pct(a.wr)}</td><td class="${cls(a.pnl)}">${money(a.pnl)}</td><td class="${cls(a.roi)}">${a.roi==null?'—':pct(a.roi)}</td></tr>`;
+  h+=row(player.name+' (ты)',my,'me');
+  const bb={};names.forEach(n=>{const rs=bots.filter(b=>b.name===n&&ids.has(b.match_id));bb[n]=rs;h+=row(n+' · те же карты',agg(rs),'bot')});
+  h+=`</table></div><h2>Голова к голове (карты, где оба поставили)</h2><div class="scroll"><table><tr><th>Против</th><th>Общих ставок</th><th>Совпали</th><th>Ты: P&amp;L</th><th>Они: P&amp;L</th><th>Ты: винрейт</th><th>Они: винрейт</th></tr>`;
+  const mineBy=Object.fromEntries(me.map(r=>[r.match_id,r]));
+  names.forEach(n=>{const common=bb[n].filter(r=>r.pick!=='S'&&mineBy[r.match_id]&&mineBy[r.match_id].pick!=='S');
+    const mm=common.map(r=>mineBy[r.match_id]);const same=common.filter(r=>mineBy[r.match_id].pick===r.pick).length;
+    const wr=a=>a.length?a.filter(x=>x.won).length/a.length:null;
+    h+=`<tr><td>${n}</td><td>${common.length}</td><td>${same}</td><td class="${cls(mm.reduce((s,r)=>s+r.pnl,0))}">${money(mm.reduce((s,r)=>s+r.pnl,0))}</td><td class="${cls(common.reduce((s,r)=>s+r.pnl,0))}">${money(common.reduce((s,r)=>s+r.pnl,0))}</td><td>${pct(wr(mm))}</td><td>${pct(wr(common))}</td></tr>`});
+  h+=`</table></div><div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">`+(all?'':`<button class="primary" id="cont">Продолжить игру</button>`)+`<a class="btn" href="leaderboard.html" target="_blank">🏆 Общий лидерборд</a></div></div>`;
+  $('s-game').hidden=true;$('s-res').innerHTML=h;$('s-res').hidden=false;
+  if(!all)$('cont').onclick=()=>{$('s-res').hidden=true;next()};
+}
+</script></body></html>
