@@ -17,7 +17,7 @@ const keys=[['roi','ROI'],['pnl','P&L'],['wr','Винрейт'],['n','Пройд
 $('tabs').innerHTML='<span class="muted small" style="align-self:center">Сортировка:</span>'+keys.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join('');
 $('tabs').onclick=e=>{if(e.target.dataset.k){sortKey=e.target.dataset.k;render()}};
 async function load(){
-  const rows=await sbAll('dq_pick_results?select=player_id,name,is_bot,match_id,pick,pnl,bet,won');
+  const rows=await results(false);
   const by={};rows.forEach(r=>{(by[r.player_id]??=[]).push(r)});
   const agg=rs=>{const b=rs.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rs.reduce((s,r)=>s+Number(r.pnl),0);return{n:rs.length,bets:b.length,skips:rs.length-b.length,wr:b.length?w/b.length:null,pnl,roi:b.length?pnl/(1000*b.length):null}};
   const bots=Object.values(by).filter(rs=>rs[0].is_bot);

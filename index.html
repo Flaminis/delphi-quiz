@@ -47,18 +47,13 @@ async function start(){
   if(/^delphi/i.test(name)){$('err').textContent='Это имя занято моделью. Выбери другое.';return}
   $('go').disabled=true;
   try{
-    const norm=name.toLowerCase();
-    let pl=(await sb('dq_players?select=id,name,is_bot')).find(p=>p.name.trim().toLowerCase()===norm);
-    if(pl&&pl.is_bot){$('err').textContent='Это имя занято. Выбери другое.';return}
-    if(!pl){try{pl=(await sb('dq_players?select=id,name',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({name})}))[0]}
-      catch(e){if(e.status===409){pl=(await sb('dq_players?select=id,name')).find(p=>p.name.trim().toLowerCase()===norm)}else throw e}}
-    player=pl;localStorage.setItem(KEY,name);
-    const rows=await sbAll('dq_picks?select=match_id,pick&player_id=eq.'+pl.id);
-    picks={};rows.forEach(r=>picks[r.match_id]=r.pick);
+    const j=await api({op:'join',name});
+    player=j.player;localStorage.setItem(KEY,name);
+    picks={};j.picks.forEach(r=>picks[r.match_id]=r.pick);
     order=shuffled(name);
     $('who').textContent='Игрок: '+pl.name;
     $('s-start').hidden=true;next();
-  }catch(e){$('err').textContent='Ошибка: '+e.message.slice(0,200)}finally{$('go').disabled=false}
+  }catch(e){$('err').textContent=e.message==='name_taken'?'Это имя занято. Выбери другое.':'Ошибка: '+e.message.slice(0,200)}finally{$('go').disabled=false}
 }
 function next(){
   const done=Object.keys(picks).length;
@@ -86,8 +81,8 @@ function pick(p){
 async function flush(){
   if(sending)return;sending=true;
   while(queue.length){const row=queue[0];
-    try{await sb('dq_picks',{method:'POST',body:JSON.stringify(row)});queue.shift()}
-    catch(e){if(e.status===409){queue.shift();continue}$('hint').textContent='⚠ Не удалось сохранить, повторяю…';await new Promise(r=>setTimeout(r,2000))}}
+    try{await api({op:'pick',...row});queue.shift()}
+    catch(e){if(e.status===400){queue.shift();continue}$('hint').textContent='⚠ Не удалось сохранить, повторяю…';await new Promise(r=>setTimeout(r,2000))}}
   sending=false;
 }
 $('bA').onclick=()=>pick('A');$('bB').onclick=()=>pick('B');$('bS').onclick=()=>pick('S');
@@ -106,10 +101,10 @@ async function showResults(all){
   await flush();
   const byId=Object.fromEntries(MAPS.map(m=>[m.id,m]));
   const mine=Object.entries(picks).map(([id,p])=>({m:byId[id],p}));
-  const bots=await sbAll('dq_pick_results?select=name,match_id,pick,pnl,bet,won&is_bot=eq.true');
+  const bots=await results(true);
   const stat=rows=>{const bets=rows.filter(r=>r.p!=='S'&&r.pick!=='S');return null};
   const agg=(rows)=>{const b=rows.filter(r=>r.pick!=='S');const w=b.filter(r=>r.won).length;const pnl=rows.reduce((s,r)=>s+r.pnl,0);return{n:rows.length,bets:b.length,skips:rows.length-b.length,wr:b.length?w/b.length:null,pnl,roi:b.length?pnl/(1000*b.length):null}};
-  const me=mine.map(x=>({match_id:x.m.id,pick:x.p,pnl:pnlOf(x.p,x.m),won:x.p!=='S'&&x.p===x.m.w}));
+  const me=mine.map(x=>({match_id:String(x.m.id),pick:x.p,pnl:pnlOf(x.p,x.m),won:x.p!=='S'&&x.p===x.m.w}));
   const my=agg(me), ids=new Set(me.map(r=>r.match_id));
   const names=[...new Set(bots.map(b=>b.name))];
   let h=`<div class="panel"><h1>${all?'Все карты пройдены 🎉':'Результат'}</h1><p class="muted small">Пройдено карт: ${me.length} из ${MAPS.length}. Модели сравниваются на тех же картах.</p>`;

@@ -1,11 +1,12 @@
-const SB_URL='https://grpamjhnihpvanajrtqm.supabase.co', SB_KEY='sb_publishable_NtUiu_UkhSF53mKcL94GdQ_Fv3sOrpK';
-async function sb(path,opts={}){
-  const r=await fetch(SB_URL+'/rest/v1/'+path,{...opts,headers:{apikey:SB_KEY,'Content-Type':'application/json',...(opts.headers||{})}});
-  if(!r.ok){const t=await r.text();const e=new Error(t||r.status);e.status=r.status;throw e}
-  const t=await r.text();return t?JSON.parse(t):null;
+const API='https://grpamjhnihpvanajrtqm.supabase.co/functions/v1/dq-api';
+const ANON='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdycGFtamhuaWhwdmFuYWpydHFtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQxODQ0MTIsImV4cCI6MjEwOTc2MDQxMn0.K4IxNKQZSn18KaQBLONX11oWjNDvC3bgFkIumerCadM';
+async function api(body){
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+ANON,apikey:ANON},body:JSON.stringify(body)});
+  const t=await r.text();let j=null;try{j=JSON.parse(t)}catch(e){}
+  if(!r.ok){const e=new Error((j&&j.error)||t||r.status);e.status=r.status;throw e}
+  return j;
 }
-async function sbAll(path){let out=[],from=0;for(;;){const r=await fetch(SB_URL+'/rest/v1/'+path,{headers:{apikey:SB_KEY,Range:`${from}-${from+999}`,'Range-Unit':'items'}});
-  if(!r.ok)throw new Error(await r.text());const j=await r.json();out=out.concat(j);if(j.length<1000)break;from+=1000}return out}
+const results=async(bots)=>(await api({op:'results',bots:!!bots})).rows;
 const money=x=>(x<0?'−':'+')+'$'+Math.abs(Math.round(x)).toLocaleString('ru-RU');
 const pct=x=>x==null?'—':(x*100).toFixed(1)+'%';
 const cls=x=>x>0?'pos':x<0?'neg':'';
