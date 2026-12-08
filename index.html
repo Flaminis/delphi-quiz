@@ -68,7 +68,7 @@ function next(){
   $('hA').innerHTML=hl(m.ha,m.ia);$('hB').innerHTML=hl(m.hb,m.ib);
   const pr=(p)=>`<b>${Math.round(p*100)}¢</b><span>победа даёт +$${Math.round(1000*(1/p-1))}, поражение −$1000</span>`;
   $('pA').innerHTML=pr(m.pa);$('pB').innerHTML=pr(1-m.pa);
-  $('hint').textContent=`Цена Polymarket на момент конца драфта · сыграно ${done}, ставок/пропусков — результат скрыт`;
+  $('hint').textContent='Цена Polymarket на момент конца драфта · результат карты скрыт до конца';
   const c=$('card');c.style.transition='none';c.style.transform='';c.style.opacity=1;busy=false;
 }
 function pick(p){
@@ -78,7 +78,9 @@ function pick(p){
   queue.push({player_id:player.id,match_id:m.id,pick:p});flush();
   setTimeout(next,170);
 }
-async function flush(){
+let flushP=null;
+function flush(){return flushP||(flushP=doFlush().finally(()=>{flushP=null}))}
+async function doFlush(){
   if(sending)return;sending=true;
   while(queue.length){const row=queue[0];
     try{await api({op:'pick',...row});queue.shift()}
